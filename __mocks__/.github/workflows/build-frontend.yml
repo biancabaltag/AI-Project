@@ -1,0 +1,54 @@
+name: Frontend Build (frontend-master)
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - frontend-master
+
+jobs:
+  build:
+    if: github.event.pull_request.merged == true
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout frontend code
+        uses: actions/checkout@v4
+
+      # Optional: Download latest backend build for integration if needed
+      - name: Download latest backend build
+        uses: dawidd6/action-download-artifact@v3
+        with:
+          repo: ${{ github.repository }}
+          branch: backend-master
+          workflow: build-backend.yml
+          name: bk-${{ matrix.os }}-unsigned
+          path: backend/
+        continue-on-error: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Package frontend files
+        shell: bash
+        run: |
+          mkdir -p dist/frontend
+          cp frontend/* dist/frontend/
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd dist/frontend
+          echo "Generating SHA256 checksums..."
+          find . -type f -exec sha256sum "{}" + > frontend_SHA256.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-${{ matrix.os }}-unsigned
+          path: dist/frontend/**

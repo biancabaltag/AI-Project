@@ -1,0 +1,111 @@
+name: Final App Build (master)
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - master
+
+jobs:
+  build:
+    if: github.event.pull_request.merged == true
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout full app (master)
+        uses: actions/checkout@v4
+
+      # Download frontend build
+      - name: Download frontend build
+        uses: dawidd6/action-download-artifact@v3
+        with:
+          repo: ${{ github.repository }}
+          branch: frontend-master
+          workflow: build-frontend.yml
+          name: frontend-${{ matrix.os }}-unsigned
+          path: frontend/
+        continue-on-error: true
+
+      # Download backend build
+      - name: Download backend build
+        uses: dawidd6/action-download-artifact@v3
+        with:
+          repo: ${{ github.repository }}
+          branch: backend-master
+          workflow: build-backend.yml
+          name: bk-${{ matrix.os }}-unsigned
+          path: backend/
+        continue-on-error: true
+
+      # Combine frontend + backend
+      - name: Combine builds into unified app
+        shell: bash
+        run: |
+          mkdir -p dist/app/frontend dist/app/backend
+          cp -r frontend/* dist/app/frontend/ || true
+          cp -r backend/* dist/app/backend/ || true
+          echo "Build merged into dist/app"
+
+      # Generate checksums
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd dist/app
+          echo "Generating SHA256 checksums..."
+          find . -type f -exec sha256sum "{}" + > ../final_app_SHA256.txt
+
+      # Prepare OS-specific folder
+      - name: Package OS folder
+        shell: bash
+        run: |
+          mkdir -p packaged
+          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
+            os_dir="macOS"
+          else
+            os_dir="windows"
+          fi
+          mkdir -p packaged/$os_dir
+          cp -r dist/app/* packaged/$os_dir/
+          cp dist/final_app_SHA256.txt packaged/$os_dir/
+          echo "Packaged build into packaged/$os_dir"
+
+      # Upload OS-specific artifact
+      - name: Upload OS-specific artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}-final
+          path: packaged/
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+
+      - name: Create organized folder structure
+        shell: bash
+        run: |
+          mkdir -p organized
+          mv release_assets/macos-latest-final/macOS organized/macOS 2>/dev/null || true
+          mv release_assets/windows-latest-final/windows organized/windows 2>/dev/null || true
+          echo "Organized builds for release."
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: "Final App Build #${{ github.run_number }}"
+          body: |
+            Automated release build from PR merged into master.
+            Includes macOS and Windows versions with SHA256 checksums.
+          files: organized/**/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

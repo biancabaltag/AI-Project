@@ -1,0 +1,57 @@
+name: Backend Build (backend-master)
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - backend-master
+
+jobs:
+  build:
+    if: github.event.pull_request.merged == true
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout backend code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build executable
+        working-directory: backend
+        run: |
+          pyinstaller --onefile run.py --name backend_app
+
+      - name: Generate SHA256 checksum
+        shell: bash
+        working-directory: backend
+        run: |
+          cd dist
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            shasum -a 256 backend_app.exe > backend_app_SHA256.txt
+          else
+            shasum -a 256 backend_app > backend_app_SHA256.txt
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bk-${{ matrix.os }}-unsigned
+          path: |
+            backend/dist/backend_app*
+            backend/dist/backend_app_SHA256.txt
